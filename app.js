@@ -1043,7 +1043,33 @@ function initLocalPlayer() {
     if (api) schedulePoll(400);
   });
   local.player = p;
+  crossfadePage(p);
   p.connect().then((ok) => { if (!ok) setLocalStatus('error', 'плеер не смог подключиться к Spotify'); });
+}
+
+// Плавные переходы для плеера на странице (в браузере) — так же, как в фоновом плеере приложения
+function crossfadePage(p) {
+  let base = null, lastUri = '', timer = 0;
+  const rampIn = (target, ms) => {
+    clearInterval(timer);
+    let v = 0.04;
+    const step = (target - v) / Math.max(1, ms / 100);
+    p.setVolume(v);
+    timer = setInterval(() => { v = Math.min(target, v + step); p.setVolume(v); if (v >= target) { clearInterval(timer); base = null; } }, 100);
+  };
+  setInterval(async () => {
+    const sec = settings.crossfade || 0;
+    if (!sec || local.player !== p) return;
+    const st = await p.getCurrentState().catch(() => null);
+    if (!st || st.paused) return;
+    const uri = st.track_window?.current_track?.uri || '';
+    if (uri !== lastUri) { lastUri = uri; if (base != null) rampIn(base, sec * 500); return; }
+    const left = st.duration - st.position, ms = sec * 1000;
+    if (left < ms && left > 250) {
+      if (base == null) base = (await p.getVolume().catch(() => 1)) || 1;
+      p.setVolume(Math.max(0.04, base * left / ms));
+    }
+  }, 250);
 }
 
 function stopLocalPlayer() {
@@ -1111,6 +1137,12 @@ function localCard() {
       }),
     ];
     if (settings.playInAura) {
+      parts.push(el('p', { style: 'margin-top:14px' }, 'Плавные переходы между треками (затухание)'),
+        chipGroup([[0, 'Выкл'], [3, '3 с'], [6, '6 с'], [9, '9 с'], [12, '12 с']], settings.crossfade || 0, (v) => {
+          settings.crossfade = v;
+          saveSettings();
+          NATIVE?.setCrossfade?.(v);
+        }));
       parts.push(el('p', { style: 'margin-top:10px' }, localStatusText()));
       if (!hasStreamingScope() || /войти заново/.test(local.error)) {
         parts.push(el('button', { class: 'btn-primary', type: 'button', onclick: () => { Auth.logout(); Auth.login(); } }, 'Войти заново'));
@@ -2116,6 +2148,7 @@ function closeSheet(fromPop) {
 window.addEventListener('popstate', () => {
   if (nav.ignorePop) { nav.ignorePop = false; return; }
   if (party.on) { closeParty(true); return; }
+  if ($('#wrapped')) { closeWrapped(true); return; }
   if (sheet.open) {
     if (sheet.stack.length > 1) {
       popView();
@@ -2809,6 +2842,9 @@ function homeView() {
         box.replaceChildren(
           el('div', { class: 'quick-grid' }, ...tiles),
           shelf('Сделано для тебя', [
+            el('button', { class: 'card mix-card', type: 'button', onclick: () => openWrapped() },
+              el('div', { class: 'card-ph mix-art wrapped-art', html: `<b>Aura<br>Wrapped</b><span>${new Date().getFullYear()}</span>` }),
+              el('div', { class: 'card-title' }, '🎁 Твой год'), el('div', { class: 'card-sub' }, 'Итоги года в историях')),
             el('button', { class: 'card mix-card', type: 'button', onclick: () => playDaily() },
               el('div', { class: 'card-ph mix-art daily', html: icon('sparkle') + '<b>Aura<br>дня</b>' }),
               el('div', { class: 'card-title' }, '✦ Aura дня'), el('div', { class: 'card-sub' }, 'Новый микс каждый день: любимое + новое')),
@@ -3201,6 +3237,205 @@ function timeMachine() {
   return null;
 }
 
+/* ---------- Aura Wrapped: итоги года историями ---------- */
+async function wrappedData() {
+  const year = new Date().getFullYear();
+  const [tr, ar] = await Promise.all([
+    api.topItems('tracks', 'long_term').catch(() => null),
+    api.topItems('artists', 'long_term').catch(() => null),
+  ]);
+  const tracks = (tr?.items || []).filter(Boolean), artists = (ar?.items || []).filter(Boolean);
+  const hist = store.get('history', []);
+  const since = new Date(year, 0, 1).getTime();
+  const yearPlays = hist.filter((x) => x.t >= since);
+  // Минуты: из своей истории Aura (в среднем 3,4 мин на трек), а если её мало — оценка по топу
+  const minutes = yearPlays.length >= 20 ? Math.round(yearPlays.length * 3.4) : 0;
+  const genres = new Map();
+  for (const [i, a] of artists.entries()) for (const g of a.genres || []) genres.set(g, (genres.get(g) || 0) + (50 - i));
+  const topGenre = [...genres.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  const bpmCache = store.get('bpm', {});
+  const bpms = tracks.map((t) => bpmCache[t.uri]).filter((b) => b > 0);
+  const bpm = bpms.length >= 5 ? Math.round(bpms.reduce((a, b) => a + b, 0) / bpms.length) : 0;
+  // Самый «активный» час по своей истории
+  const hours = new Array(24).fill(0);
+  for (const x of yearPlays) hours[new Date(x.t).getHours()]++;
+  const peak = yearPlays.length >= 20 ? hours.indexOf(Math.max(...hours)) : -1;
+  return { year, tracks, artists, minutes, plays: yearPlays.length, topGenre, bpm, peak };
+}
+
+function wrappedSlides(d) {
+  const img = (x, size = 640) => pickImage(x?.images || itemImages(x), size);
+  const list = (items, sub) => el('ol', { class: 'wr-list' }, ...items.slice(0, 5).map((x, i) => el('li', {},
+    el('b', {}, i + 1), img(x, 120) ? el('img', { src: img(x, 120), alt: '' }) : el('span', { class: 'wr-ph' }),
+    el('div', {}, el('div', { class: 'wr-name' }, x.name), sub ? el('div', { class: 'wr-sub' }, sub(x)) : null))));
+  const slides = [];
+  slides.push({ bg: ['#5b2cff', '#ff2d87'], node: el('div', { class: 'wr-center' },
+    el('div', { class: 'wr-kicker' }, 'AURA WRAPPED'), el('h1', { class: 'wr-huge' }, String(d.year)),
+    el('p', {}, 'Каким был твой год в музыке. Нажимай справа — дальше, слева — назад.')) });
+  if (d.minutes) {
+    slides.push({ bg: ['#0f9b8e', '#123a6b'], node: el('div', { class: 'wr-center' },
+      el('div', { class: 'wr-kicker' }, 'В этом году ты слушал'), el('h1', { class: 'wr-huge wr-count', dataset: { to: d.minutes } }, '0'),
+      el('p', {}, `минут · ${d.plays} ${plural(d.plays, 'трек', 'трека', 'треков')} в Aura`)) });
+  }
+  const a0 = d.artists[0];
+  if (a0) {
+    slides.push({ bg: ['#ff7a18', '#af002d'], node: el('div', { class: 'wr-center' },
+      el('div', { class: 'wr-kicker' }, 'Твой артист №1'),
+      img(a0) ? el('img', { class: 'wr-cover round', src: img(a0), alt: '' }) : null,
+      el('h2', { class: 'wr-title' }, a0.name),
+      el('button', { class: 'wr-play', type: 'button', onclick: (e) => { e.stopPropagation(); playContext(a0.uri, true); } }, '▶ Микс артиста')) });
+    slides.push({ bg: ['#3a1c71', '#d76d77'], node: el('div', {}, el('div', { class: 'wr-kicker' }, 'Топ-5 артистов'), list(d.artists, (a) => (a.genres || []).slice(0, 2).join(', '))) });
+  }
+  const t0 = d.tracks[0];
+  if (t0) {
+    slides.push({ bg: ['#1db954', '#0b3d2e'], node: el('div', { class: 'wr-center' },
+      el('div', { class: 'wr-kicker' }, 'Песня твоего года'),
+      img(t0) ? el('img', { class: 'wr-cover', src: img(t0), alt: '' }) : null,
+      el('h2', { class: 'wr-title' }, t0.name), el('p', {}, itemArtists(t0)),
+      el('button', { class: 'wr-play', type: 'button', onclick: (e) => { e.stopPropagation(); playOn({ uris: d.tracks.slice(0, 50).map((t) => t.uri) }); } }, '▶ Включить')) });
+    slides.push({ bg: ['#f7971e', '#6a3093'], node: el('div', {}, el('div', { class: 'wr-kicker' }, 'Топ-5 треков'), list(d.tracks, itemArtists)) });
+  }
+  if (d.topGenre || d.bpm || d.peak >= 0) {
+    const bits = [];
+    if (d.topGenre) bits.push(el('div', { class: 'wr-fact' }, el('span', {}, 'Главный жанр'), el('b', {}, d.topGenre)));
+    if (d.bpm) bits.push(el('div', { class: 'wr-fact' }, el('span', {}, 'Средний темп'), el('b', {}, d.bpm + ' BPM · ' + (d.bpm < 95 ? 'спокойный' : d.bpm < 120 ? 'ровный' : 'энергичный'))));
+    if (d.peak >= 0) bits.push(el('div', { class: 'wr-fact' }, el('span', {}, 'Любимое время'), el('b', {}, `${d.peak}:00 — ${(d.peak + 1) % 24}:00 · ${d.peak < 6 ? 'ночная сова 🦉' : d.peak < 12 ? 'утренний 🌅' : d.peak < 18 ? 'дневной ☀️' : 'вечерний 🌙'}`)));
+    slides.push({ bg: ['#00c6ff', '#0b1d51'], node: el('div', {}, el('div', { class: 'wr-kicker' }, 'Твой звук'), ...bits) });
+  }
+  slides.push({ bg: ['#ff2d87', '#5b2cff'], final: true, node: el('div', { class: 'wr-center' },
+    el('div', { class: 'wr-kicker' }, 'Это был твой ' + d.year),
+    el('p', {}, 'Поделись итогами или сохрани главные песни года.'),
+    el('button', { class: 'wr-play', type: 'button', onclick: (e) => { e.stopPropagation(); shareWrapped(d); } }, '📤 Поделиться картинкой'),
+    d.tracks.length ? el('button', { class: 'wr-play ghost', type: 'button', onclick: (e) => { e.stopPropagation(); saveWrapped(d); } }, '💾 Плейлист «Топ-50 года»') : null) });
+  return slides;
+}
+
+async function openWrapped() {
+  let ov = $('#wrapped');
+  ov?.remove();
+  ov = el('div', { id: 'wrapped', class: 'wrapped' }, el('div', { class: 'wr-stage' }, loader()));
+  document.body.append(ov);
+  history.pushState({ wrapped: 1 }, '');
+  let d;
+  try { d = await wrappedData(); } catch (e) { handleError(e); ov.remove(); return; }
+  if (!ov.isConnected) return;
+  if (!d.tracks.length && !d.artists.length) { toast('Spotify пока не собрал твою статистику — послушай побольше'); closeWrapped(); return; }
+  const slides = wrappedSlides(d);
+  const bars = el('div', { class: 'wr-bars' }, ...slides.map(() => el('i', {}, el('span'))));
+  const stage = el('div', { class: 'wr-stage' });
+  const close = el('button', { class: 'wr-close', type: 'button', 'aria-label': 'Закрыть', onclick: (e) => { e.stopPropagation(); closeWrapped(); } }, '✕');
+  ov.replaceChildren(bars, close, stage);
+  const DUR = 6500;
+  let i = 0, t0 = 0, raf = 0, held = false, heldAt = 0;
+  const show = (n) => {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    const s = slides[i];
+    ov.style.setProperty('--wa', s.bg[0]);
+    ov.style.setProperty('--wb', s.bg[1]);
+    stage.replaceChildren(el('div', { class: 'wr-slide' }, s.node));
+    [...bars.children].forEach((b, k) => b.firstChild.style.width = k < i ? '100%' : '0%');
+    t0 = performance.now();
+    const c = stage.querySelector('.wr-count');
+    if (c) {
+      const to = +c.dataset.to, st = performance.now();
+      const run = (now) => { const k = Math.min(1, (now - st) / 1600); c.textContent = Math.round(to * (1 - (1 - k) ** 3)).toLocaleString('ru-RU'); if (k < 1 && c.isConnected) requestAnimationFrame(run); };
+      requestAnimationFrame(run);
+    }
+  };
+  const tick = (now) => {
+    if (!ov.isConnected) return;
+    if (!held) {
+      const k = Math.min(1, (now - t0) / DUR);
+      bars.children[i].firstChild.style.width = k * 100 + '%';
+      if (k >= 1 && !slides[i].final) show(i + 1);
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  ov.addEventListener('pointerdown', () => { held = true; heldAt = performance.now(); });
+  ov.addEventListener('pointerup', (e) => {
+    held = false;
+    const long = performance.now() - heldAt > 350;
+    t0 += performance.now() - heldAt;
+    if (long || e.target.closest('button')) return;
+    show(e.clientX < innerWidth / 3 ? i - 1 : i + 1);
+  });
+  ov.addEventListener('pointercancel', () => { held = false; });
+  show(0);
+  raf = requestAnimationFrame(tick);
+  ov._stop = () => cancelAnimationFrame(raf);
+}
+
+function closeWrapped(fromPop) {
+  const ov = $('#wrapped');
+  if (!ov) return false;
+  ov._stop?.();
+  ov.classList.add('out');
+  setTimeout(() => ov.remove(), 250);
+  if (!fromPop && history.state?.wrapped) history.back();
+  return true;
+}
+
+async function saveWrapped(d) {
+  try {
+    const p = await api.createPlaylist(`🎁 Топ года ${d.year} · Aura`);
+    await api.addToPlaylist(p.id, d.tracks.slice(0, 50).map((t) => t.uri));
+    toast('Плейлист сохранён в медиатеку');
+  } catch (e) { handleError(e); }
+}
+
+async function shareWrapped(d) {
+  const W = 1080, H = 1920, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#5b2cff'); g.addColorStop(1, '#ff2d87');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const load = (src) => new Promise((res) => { if (!src) return res(null); const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+  const cover = await load(pickImage(d.artists[0]?.images || itemImages(d.tracks[0]), 640));
+  if (cover) {
+    x.save(); x.beginPath(); x.roundRect(240, 200, 600, 600, 40); x.clip(); x.drawImage(cover, 240, 200, 600, 600); x.restore();
+  }
+  x.fillStyle = '#fff'; x.textAlign = 'center';
+  x.font = '800 40px Manrope, system-ui, sans-serif'; x.letterSpacing = '6px';
+  x.fillText('AURA WRAPPED ' + d.year, W / 2, 900);
+  x.letterSpacing = '0px';
+  const col = (title, items, left) => {
+    x.textAlign = 'left';
+    x.font = '700 36px Manrope, system-ui, sans-serif'; x.fillStyle = 'rgba(255,255,255,0.7)';
+    x.fillText(title, left, 1020);
+    x.fillStyle = '#fff'; x.font = '700 40px Manrope, system-ui, sans-serif';
+    items.slice(0, 5).forEach((it, k) => {
+      let name = `${k + 1}  ${it.name}`;
+      while (x.measureText(name).width > 440 && name.length > 4) name = name.slice(0, -2);
+      if (name !== `${k + 1}  ${it.name}`) name += '…';
+      x.fillText(name, left, 1100 + k * 72);
+    });
+  };
+  col('Топ артисты', d.artists, 80);
+  col('Топ треки', d.tracks, 560);
+  x.textAlign = 'center';
+  let y = 1560;
+  x.font = '800 56px Manrope, system-ui, sans-serif';
+  if (d.minutes) { x.fillText(d.minutes.toLocaleString('ru-RU') + ' минут', W / 2, y); y += 80; }
+  x.font = '600 40px Manrope, system-ui, sans-serif';
+  if (d.topGenre) { x.fillText('Жанр: ' + d.topGenre, W / 2, y); y += 64; }
+  x.fillStyle = 'rgba(255,255,255,0.6)'; x.font = '800 30px Manrope, system-ui, sans-serif';
+  x.fillText('AURA PLAYER', W / 2, H - 80);
+  let data;
+  try { data = c.toDataURL('image/png'); } catch { toast('Не получилось сделать картинку'); return; }
+  const text = `Мой ${d.year} в музыке — Aura Wrapped`;
+  if (NATIVE && NATIVE.shareImage(data, text)) return;
+  const blob = await (await fetch(data)).blob();
+  const file = new File([blob], `aura-wrapped-${d.year}.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Aura Wrapped', text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = el('a', { href: URL.createObjectURL(blob), download: file.name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('Картинка сохранена');
+}
+
 /* ---------- Слушать вместе: ссылка, по которой у друга играет то же, с той же секунды ---------- */
 function shareTogether() {
   const item = ui.pb?.item;
@@ -3368,6 +3603,17 @@ async function handleVoice(raw) {
     if (art?.id) { await playOn({ context_uri: 'spotify:artist:' + art.id }, true); toast('▶ ' + art.name); }
     else { await playOn({ uris: [tracks[0].uri] }, null); toast('▶ ' + tracks[0].name + ' — ' + itemArtists(tracks[0])); }
   } catch (e) { handleError(e, false); }
+}
+
+/* ---------- Обои под музыку (Android) ---------- */
+function wallCard() {
+  const w = JSON.parse(NATIVE.getWall());
+  const save = () => NATIVE.setWall(JSON.stringify(w));
+  return el('div', { class: 'settings-card' },
+    el('h3', {}, '🖼 Обои под музыку'),
+    el('p', {}, 'Обложка играющего трека на экране телефона — меняется вместе с песней.'),
+    switchRow('Менять обои', !!w.on, (on) => { w.on = on; save(); if (on) toast('Обои поменяются на следующем треке или прямо сейчас'); }),
+    chipGroup([['lock', 'Экран блокировки'], ['home', 'Рабочий стол'], ['both', 'Оба']], w.target || 'lock', (v) => { w.target = v; save(); }));
 }
 
 /* ---------- В машине: свой плейлист, когда подключился Bluetooth машины (Android) ---------- */
@@ -3675,6 +3921,7 @@ function settingsView() {
         if (hp.cur?.sony) body.append(sonyCard());
         else if (hp.cur?.buds) body.append(budsCard());
         if (NATIVE.bondedAudio) body.append(carCard());
+        if (NATIVE.getWall) body.append(wallCard());
         body.append(alarmCard());
         body.append(updateCard());
       }
@@ -4013,7 +4260,7 @@ function statsView() {
         rangeBox.hidden = v === 'recent';
         load();
       });
-      body.append(tabs, rangeBox, out);
+      body.append(el('button', { class: 'btn primary', type: 'button', style: 'margin:4px 0 12px', onclick: () => openWrapped() }, '🎁 Aura Wrapped — мой год'), tabs, rangeBox, out);
       const ranked = (i, node) => { node.prepend(el('span', { class: 'rank' }, i + 1)); return node; };
 
       async function load() {
@@ -4297,7 +4544,7 @@ function drawViz(now) {
 /* =====================================================================
    Внешний вид, экран
    ===================================================================== */
-const settings = Object.assign({ canvas: false, glass: 'clear', theme: 'aura', viz: 'auto', wakeLock: false, autoWake: true, playInAura: !!window.AuraNative?.engineStart }, store.get('settings', {}));
+const settings = Object.assign({ crossfade: 0, canvas: false, glass: 'clear', theme: 'aura', viz: 'auto', wakeLock: false, autoWake: true, playInAura: !!window.AuraNative?.engineStart }, store.get('settings', {}));
 function saveSettings() { store.set('settings', settings); }
 function applyLook() {
   document.body.classList.toggle('canvas', !!settings.canvas);
@@ -4713,3 +4960,6 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 }
 
 boot();
+
+// Сообщаем фоновому плееру приложения выбранные «плавные переходы»
+try { if (typeof NATIVE !== 'undefined' && NATIVE?.setCrossfade) NATIVE.setCrossfade(settings.crossfade || 0); } catch {}

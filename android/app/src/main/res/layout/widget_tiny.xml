@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/cover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:src="@drawable/ic_note"
+        android:contentDescription="Обложка" />
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_scrim"
+        android:contentDescription="@null" />
+
+    <FrameLayout
+        android:id="@+id/toggle"
+        android:layout_width="46dp"
+        android:layout_height="46dp"
+        android:layout_gravity="center">
+
+        <ImageView
+            android:id="@+id/toggleBg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:src="@drawable/circle"
+            android:contentDescription="@null" />
+
+        <ImageView
+            android:id="@+id/toggleIcon"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:padding="13dp"
+            android:src="@drawable/ic_play"
+            android:contentDescription="Играть / пауза" />
+    </FrameLayout>
+</FrameLayout>

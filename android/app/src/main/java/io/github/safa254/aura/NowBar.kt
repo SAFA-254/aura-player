@@ -143,7 +143,7 @@ class NowBar : Service() {
             val item = st?.optJSONObject("item")
             if (item != null) {
                 val url = cover(item)
-                if (url != artUrl) { artUrl = url; art = download(url) }
+                if (url != artUrl) { artUrl = url; art = download(url); Wallpaper.update(this, url) }
             }
             main.post {
                 state = st?.also { it.put("_at", SystemClock.elapsedRealtime()) }

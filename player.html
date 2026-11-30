@@ -14,6 +14,40 @@
 'use strict';
 const E = window.AuraEngine;
 
+// Плавные переходы: в конце трека громкость мягко уходит, в начале следующего — возвращается.
+// Два трека одновременно плеер Spotify играть не умеет, поэтому это затухание, а не наложение.
+function crossfade(p, seconds) {
+  let base = null, lastUri = '', timer = 0;
+  const rampIn = (target, ms) => {
+    clearInterval(timer);
+    let v = 0.04;
+    const step = (target - v) / Math.max(1, ms / 100);
+    p.setVolume(v);
+    timer = setInterval(() => {
+      v = Math.min(target, v + step);
+      p.setVolume(v);
+      if (v >= target) { clearInterval(timer); base = null; }
+    }, 100);
+  };
+  setInterval(async () => {
+    const sec = seconds();
+    if (!sec) return;
+    const st = await p.getCurrentState().catch(() => null);
+    if (!st || st.paused) return;
+    const uri = st.track_window?.current_track?.uri || '';
+    if (uri !== lastUri) {
+      lastUri = uri;
+      if (base != null) rampIn(base, sec * 500);
+      return;
+    }
+    const left = st.duration - st.position, ms = sec * 1000;
+    if (left < ms && left > 250) {
+      if (base == null) base = (await p.getVolume().catch(() => 1)) || 1;
+      p.setVolume(Math.max(0.04, base * left / ms));
+    }
+  }, 250);
+}
+
 window.onSpotifyWebPlaybackSDKReady = () => {
   const p = new window.Spotify.Player({
     name: 'Aura',
@@ -39,6 +73,7 @@ window.onSpotifyWebPlaybackSDKReady = () => {
     }) : '');
   });
   window.player = p;
+  crossfade(p, () => (E.crossfade ? E.crossfade() : 0));
   p.connect().then((ok) => { if (!ok) E.fail('connect', 'плеер не смог подключиться к Spotify'); });
 };
 </script>

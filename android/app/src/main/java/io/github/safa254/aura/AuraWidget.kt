@@ -114,8 +114,12 @@ class AuraWidget : AppWidgetProvider() {
         private fun prefs(ctx: Context) = ctx.getSharedPreferences("aura", Context.MODE_PRIVATE)
         private fun coverFile(ctx: Context) = File(ctx.filesDir, "widget-cover.jpg")
 
+        private fun idsOf(ctx: Context, cls: Class<*>): IntArray =
+            AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, cls))
+
+        /** Все виджеты Aura на экране (большой, 1×1 и заряд наушников). */
         private fun ids(ctx: Context): IntArray =
-            AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, AuraWidget::class.java))
+            idsOf(ctx, AuraWidget::class.java) + idsOf(ctx, AuraWidgetTiny::class.java) + idsOf(ctx, AuraWidgetBattery::class.java)
 
         fun cached(ctx: Context): JSONObject =
             prefs(ctx).getString("widget", null)?.let { try { JSONObject(it) } catch (_: Exception) { null } } ?: JSONObject()
@@ -231,7 +235,9 @@ class AuraWidget : AppWidgetProvider() {
         }
 
         fun render(ctx: Context) {
-            val ids = ids(ctx)
+            if (ids(ctx).isEmpty()) return
+            renderSmall(ctx)
+            val ids = idsOf(ctx, AuraWidget::class.java)
             if (ids.isEmpty()) return
             val s = cached(ctx)
             val cover: Bitmap? = coverFile(ctx).takeIf { it.exists() }?.let {
@@ -316,6 +322,41 @@ class AuraWidget : AppWidgetProvider() {
                     val out = (0xff shl 24) or ((rr / c) shl 16) or ((g / c) shl 8) or (b / c)
                     if (horizontal) to[line * n + k] = out else to[k * n + line] = out
                 }
+            }
+        }
+
+        private fun renderSmall(ctx: Context) {
+            val mgr = AppWidgetManager.getInstance(ctx)
+            val tiny = idsOf(ctx, AuraWidgetTiny::class.java)
+            if (tiny.isNotEmpty()) {
+                val s = cached(ctx)
+                val v = RemoteViews(ctx.packageName, R.layout.widget_tiny)
+                val cover = coverFile(ctx).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path, BitmapFactory.Options().apply { inSampleSize = 2 }) }
+                if (cover != null) v.setImageViewBitmap(R.id.cover, cover) else v.setImageViewResource(R.id.cover, R.drawable.ic_note)
+                v.setImageViewResource(R.id.toggleIcon, if (s.optBoolean("playing")) R.drawable.ic_pause else R.drawable.ic_play)
+                val accent = try { Color.parseColor(s.optString("accent")) } catch (_: Exception) { Color.parseColor("#C9A7FF") }
+                v.setInt(R.id.toggleBg, "setColorFilter", accent)
+                v.setOnClickPendingIntent(R.id.toggle, button(ctx, ACTION_TOGGLE, 2))
+                v.setOnClickPendingIntent(R.id.cover, PendingIntent.getActivity(
+                    ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ))
+                mgr.updateAppWidget(tiny, v)
+            }
+            val bat = idsOf(ctx, AuraWidgetBattery::class.java)
+            if (bat.isNotEmpty()) {
+                val v = RemoteViews(ctx.packageName, R.layout.widget_battery)
+                val dev = Headphones.connectedNow(ctx)
+                val level = dev?.let { Headphones.hidden<Int>(it, "getBatteryLevel") } ?: -1
+                val name = dev?.let { Headphones.label(it).substringBefore(" · ") }
+                v.setTextViewText(R.id.hpName, name ?: "Наушники не подключены")
+                v.setTextViewText(R.id.hpLevel, if (dev == null) "—" else if (level >= 0) "$level%" else "подключены")
+                v.setProgressBar(R.id.hpBar, 100, level.coerceAtLeast(0), false)
+                v.setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(
+                    ctx, 1, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ))
+                mgr.updateAppWidget(bat, v)
             }
         }
 

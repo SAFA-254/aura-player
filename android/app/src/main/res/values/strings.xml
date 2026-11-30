@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Что играет, кнопки и заряд наушников</string>
+    <string name="widget_tiny_description">Обложка и кнопка ▶</string>
+    <string name="widget_battery_description">Заряд наушников</string>
 </resources>

@@ -294,6 +294,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun nowPlaying(json: String) {
             AuraWidget.fromPage(this@MainActivity, json)
+            try { Wallpaper.update(this@MainActivity, org.json.JSONObject(json).optString("cover")) } catch (_: Exception) {}
             NowBar.running?.let { runOnUiThread { it.poke() } }
         }
 
@@ -364,6 +365,21 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             false
         }
+
+        // Обои под музыку
+        @JavascriptInterface
+        fun getWall(): String = Wallpaper.get(this@MainActivity).toString()
+
+        @JavascriptInterface
+        fun setWall(json: String) {
+            Wallpaper.set(this@MainActivity, json)
+            val cover = AuraWidget.cached(this@MainActivity).optString("cover")
+            if (cover.startsWith("http")) Wallpaper.update(this@MainActivity, cover)
+        }
+
+        // Плавные переходы: сколько секунд затухания (читает и плеер в фоне)
+        @JavascriptInterface
+        fun setCrossfade(sec: Int) = prefs.edit().putInt("crossfade", sec.coerceIn(0, 12)).apply()
 
         /** Журнал приложения (для «Журнала плеера»). */
         @JavascriptInterface

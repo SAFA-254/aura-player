@@ -174,6 +174,10 @@ object Engine {
             ""
         }
 
+        /** Секунды плавного перехода между треками (0 — выключено). */
+        @JavascriptInterface
+        fun crossfade(): Int = app.getSharedPreferences("aura", Context.MODE_PRIVATE).getInt("crossfade", 0)
+
         @JavascriptInterface
         fun ready(id: String) {
             deviceId = id
