@@ -24,8 +24,23 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.AURA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > android/app/aura-release.keystore
+            echo "AURA_KEYSTORE_PATH=aura-release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::AURA_KEYSTORE_BASE64 is not set; using in-repo keystore fallback."
+          fi
+
       - name: Build APK
         working-directory: android
+        env:
+          AURA_STORE_PASSWORD: ${{ secrets.AURA_STORE_PASSWORD }}
+          AURA_KEY_ALIAS: ${{ secrets.AURA_KEY_ALIAS }}
+          AURA_KEY_PASSWORD: ${{ secrets.AURA_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
       - name: Rename

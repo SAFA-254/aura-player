@@ -1,7 +1,40 @@
 // Кэширует только оболочку приложения, чтобы оно открывалось мгновенно.
 // Запросы к Spotify никогда не кэшируются.
-const CACHE = 'aura-v44';
-const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'aura-v45';
+const SHELL = [
+  './',
+  './index.html',
+  './player.html',
+  './style.css',
+  './manifest.webmanifest',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './js/config.js',
+  './js/utils.js',
+  './js/state.js',
+  './js/auth.js',
+  './js/api.js',
+  './js/demo.js',
+  './js/viz.js',
+  './js/theme.js',
+  './js/ui-kit.js',
+  './js/lyrics.js',
+  './js/local-player.js',
+  './js/native.js',
+  './js/smart.js',
+  './js/share.js',
+  './js/player.js',
+  './js/navigation.js',
+  './js/gestures.js',
+  './js/voice.js',
+  './js/views/party.js',
+  './js/views/wrapped.js',
+  './js/views/tracklist.js',
+  './js/views/home.js',
+  './js/views/browse.js',
+  './js/views/settings.js',
+  './js/main.js',
+];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

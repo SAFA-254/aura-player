@@ -1,4 +1,4 @@
-/* Цвета из обложки подставляет app.js. @property нужен, чтобы они плавно перетекали. */
+/* Цвета из обложки подставляет js/theme.js. @property нужен, чтобы они плавно перетекали. */
 @property --bg1 { syntax: '<color>'; inherits: true; initial-value: #2a1f3d; }
 @property --bg2 { syntax: '<color>'; inherits: true; initial-value: #120e18; }
 @property --accent { syntax: '<color>'; inherits: true; initial-value: #c9a7ff; }
@@ -48,7 +48,7 @@ svg { display: block; }
   animation: drift 40s linear infinite;
   will-change: transform, opacity;
 }
-/* Обычно обложка уже размыта заранее (в app.js); CSS-размытие — только если картинка без CORS */
+/* Обычно обложка уже размыта заранее (в js/theme.js); CSS-размытие — только если картинка без CORS */
 .bg-layer.raw { filter: blur(70px) saturate(1.5); }
 .bg-layer.on { opacity: 0.75; }
 /* Скрытый слой и фон под шторкой/заставкой не анимируем — меньше работы видеокарте */
